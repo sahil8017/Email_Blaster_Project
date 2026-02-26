@@ -1,8 +1,8 @@
-# 📦 Log Archiver Project
+# 📧 Email Blaster Project
 
-A highly reliable, asynchronous log archiving system built with **FastAPI**, **RabbitMQ**, and **PostgreSQL**.
+A highly reliable, asynchronous email task processing system built with **FastAPI**, **RabbitMQ**, and **PostgreSQL**.
 
-This project provides a robust architecture for receiving log messages and storing them safely into a database without blocking the API response, ensuring high throughput and resilience even under heavy loads.
+This project provides a robust architecture for receiving email requests and processing them in the background without blocking the API response, ensuring high throughput, state tracking, and resilience.
 
 ---
 
@@ -10,16 +10,16 @@ This project provides a robust architecture for receiving log messages and stori
 
 The system is composed of four main components seamlessly orchestrated with **Docker Compose**:
 
-1. **The API Door (FastAPI):** Receives the incoming logs from users/systems and instantly pushes them into a message queue.
-2. **The Messenger (RabbitMQ):** Holds the log messages securely in a durable queue (`log_queue`) until they can be processed, acting as a shock absorber.
-3. **The Background Worker (Python/SQLAlchemy):** Constantly consumes messages from RabbitMQ one-by-one and permanently writes them to the database.
-4. **The Permanent Storage (PostgreSQL):** Safely stores all the archived logs.
+1. **The API Door (FastAPI):** Receives the incoming email requests (recipient and message). It instantly logs the request in the database as `PENDING` and pushes the task ID into a message queue.
+2. **The Messenger (RabbitMQ):** Holds the task IDs securely in a durable queue (`email_queue`) until they can be processed by a worker.
+3. **The Background Worker (Python/SQLAlchemy):** Constantly consumes messages from RabbitMQ one-by-one. It updates the database state to `PROCESSING`, simulates sending the email (heavy lifting), and finally updates the state to `COMPLETED`.
+4. **The Permanent Storage (PostgreSQL):** Safely stores all email tasks and tracks their real-time state.
 
 <br>
 
 ## 🚀 Quick Start (Docker)
 
-The absolute easiest way to get everything running is using Docker. It automatically provisions the Database, RabbitMQ, API, and Worker.
+The absolute easiest way to get everything running is using Docker. It automatically provisions the Database, RabbitMQ, API, and the Background Worker.
 
 ### 1. Build and Run
 ```bash
@@ -55,55 +55,75 @@ venv\Scripts\activate
 # 3. Install dependencies
 pip install -r requirements.txt
 ```
-*(Note: You will still need RabbitMQ and PostgreSQL running locally or via Docker and may need to adjust connection strings in `main.py` and `database.py` if not using Docker DNS names).*
+*(Note: You will still need RabbitMQ and PostgreSQL running locally or via Docker, and you will need to adjust the connection strings in `app/main.py`, `app/worker.py`, and `app/database.py` if not using Docker DNS names).*
 
 <br>
 
 ## 🔌 API Usage
 
-### Send a Log
-You can send logs to the system using the `/log` endpoint. 
+### 1. Send an Email
+You can push an email sending task to the system using the `/send-email` endpoint. 
 
-**Endpoint:** `POST /log`
+**Endpoint:** `POST /send-email`
 
-**Parameter:**
-- `message` (string, query parameter)
+**Parameters (Query):**
+- `recipient` (string) - The email address of the receiver.
+- `message` (string) - The content of the email.
 
 **Using cURL:**
 ```bash
-curl -X POST "http://localhost:8000/log?message=User%20logged%20in"
+curl -X POST "http://localhost:8000/send-email?recipient=john@example.com&message=Hello%20World"
 ```
 
 **Expected Response:**
 ```json
 {
   "status": "Accepted", 
-  "message": "Log sent to queue"
+  "task_id": 1,
+  "state": "PENDING"
+}
+```
+
+### 2. Check Task Status
+You can check the real-time status of your email task (`PENDING`, `PROCESSING`, `COMPLETED`) using the task ID returned when you sent the email.
+
+**Endpoint:** `GET /status/{task_id}`
+
+**Using cURL:**
+```bash
+curl "http://localhost:8000/status/1"
+```
+
+**Expected Response:**
+```json
+{
+  "task_id": 1,
+  "recipient": "john@example.com",
+  "current_state": "COMPLETED"
 }
 ```
 
 <br>
 
-## 🗄️ Checking the Logs in the Database
+## 🗄️ Checking the Database Manually
 
-To verify that the worker picked up your log from RabbitMQ and saved it to the PostgreSQL database, you can run the following commands inside the running database container:
+To verify the email tasks directly inside the PostgreSQL database, run these commands:
 
 ```bash
 # 1. Access the PostgreSQL container interactively
-docker exec -it log_archiver_project-db-1 psql -U user -d logs_db
+docker exec -it email_blaster_project-db-1 psql -U user -d logs_db
 
-# 2. Run the SQL query to view saved logs
-SELECT * FROM logs;
+# 2. Run the SQL query to view saved tasks
+SELECT * FROM email_tasks;
 
 # 3. Type \q to exit the psql prompt
 ```
 
 You should see an output similar to this:
 ```text
- id |       message
-----+----------------------
-  1 | User logged in
-  2 | System started
+ id |    recipient     |   message   |  status   
+----+------------------+-------------+-----------
+  1 | john@example.com | Hello World | COMPLETED
 ```
 
 <br>
@@ -111,7 +131,7 @@ You should see an output similar to this:
 ## 🛠 Tech Stack Details
 
 - **Framework:** [FastAPI](https://fastapi.tiangolo.com/) (Extremely fast, modern web framework)
-- **Message Broker:** [RabbitMQ](https://www.rabbitmq.com/) (Handles high-volume queueing)
+- **Message Broker:** [RabbitMQ](https://www.rabbitmq.com/) (Handles high-volume queueing and reliable delivery)
 - **Database:** [PostgreSQL](https://www.postgresql.org/) (Robust relational DB)
 - **ORM:** [SQLAlchemy](https://www.sqlalchemy.org/) (Database interactions)
 - **Containerization:** [Docker & Docker Compose](https://www.docker.com/) (Isolated and easy deployment)
